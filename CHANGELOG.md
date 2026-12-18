@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.1.3
+
+The credential field says what it takes.
+
+- The field was labelled **API Key** and took the `X-API-KEY` value, the
+  Base64 of `apiKey:apiSecret`: given the raw key, every call was refused with
+  401. It is now labelled **X-API-KEY Value**, and its description points to
+  the account page, which shows that value ready to copy. Its internal name is
+  still `apiKey`: saved credentials keep working.
+
+## 0.1.2
+
+A refused request now says what the API said.
+
+- n8n replaces the message of every 429 with "The service is receiving too
+  many requests from you", and a Continue On Fail item carried only that: no
+  word of which limit refused, when it resets or what to do next. The error's
+  message is now the response's `message` (else its `error`), and its
+  description gives the reset date (`resetsAt`, the 1st at 00:00 UTC for a
+  monthly quota) and the offer's link (`cta.url`). Same rule as the Cortex,
+  MISP, IntelOwl and OpenCTI integrations.
+- A Continue On Fail error item also carries `httpCode` and `description`,
+  plus `resetsAt`, `retryAfter`, `cta`, `docs` and `apiError` when the
+  response has them, so a workflow or an AI Agent can tell a used-up month
+  from a one-minute burst.
+- `User-Agent: n8n-nodes-ismalicious/0.1.2`.
+
 ## 0.1.1
 
 Brings the package in line with n8n's community-node verification rules.

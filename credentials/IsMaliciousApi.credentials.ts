@@ -22,14 +22,17 @@ export class IsMaliciousApi implements ICredentialType {
 
   properties: INodeProperties[] = [
     {
-      displayName: "API Key",
+      // The field's internal name stays `apiKey` so saved credentials keep
+      // working; the label says what it takes. Labelled « API Key », it was
+      // given the raw key, refused on every call.
+      displayName: "X-API-KEY Value",
       name: "apiKey",
       type: "string",
       typeOptions: { password: true },
       default: "",
       required: true,
       description:
-        "Dashboard API credential (Base64 of apiKey:apiSecret). Sent as X-API-KEY.",
+        "The X-API-KEY value shown under API credentials at https://ismalicious.com/app/account: one value, the Base64 of apiKey:apiSecret. Not the API key alone.",
     },
     {
       displayName: "API URL",
