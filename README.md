@@ -1,7 +1,7 @@
 # n8n-nodes-ismalicious
 
 n8n community node: check an IP address, domain, or URL against
-[isMalicious](https://ismalicious.com) threat intelligence from inside a
+[isMalicious](https://ismalicious.com/?utm_source=n8n-readme&utm_medium=readme&utm_campaign=n8n-nodes-ismalicious) threat intelligence from inside a
 workflow.
 
 [![npm](https://img.shields.io/npm/v/n8n-nodes-ismalicious)](https://www.npmjs.com/package/n8n-nodes-ismalicious)
@@ -33,20 +33,22 @@ npm install n8n-nodes-ismalicious
 
 ## Credentials
 
-Create an API key and secret at <https://ismalicious.com/app/account>, then add
+Create an API key and secret at <https://ismalicious.com/app/account?utm_source=n8n-readme&utm_medium=readme&utm_campaign=n8n-nodes-ismalicious>, then add
 an **isMalicious API** credential in n8n.
 
-The credential has one required field, **API Key**. It does **not** take the
-raw key: it takes the Base64 encoding of `apiKey:apiSecret`, the same value the
-REST API expects in its `X-API-KEY` header. Produce it with:
+The credential has one required field, **X-API-KEY Value** (labelled **API
+Key** before 0.1.3). It does **not** take the raw key: it takes the Base64
+encoding of `apiKey:apiSecret`, the same value the REST API expects in its
+`X-API-KEY` header. The account page shows it ready to copy, as **X-API-KEY
+value** under API credentials. Or produce it with:
 
 ```bash
-printf '%s:%s' "$API_KEY" "$API_SECRET" | base64 -w0
+printf '%s:%s' "$API_KEY" "$API_SECRET" | base64 | tr -d '\n'
 ```
 
-Paste the result into **API Key**. If you paste the raw key instead, **Test**
-in the credential dialog fails with 401. That test calls `GET /gate/quota`,
-which checks the key without using up any of the monthly request quota.
+If you paste the raw key instead, **Test** in the credential dialog fails with
+401. That test calls `GET /gate/quota`, which checks the key without using up
+any of the monthly request quota.
 
 **API URL** is optional and defaults to `https://api.ismalicious.com`. Change
 it only if you use a private API host.
@@ -62,6 +64,15 @@ proxy settings and request logging, not a client of its own.
 With **Continue On Fail** enabled, an item that fails becomes an error item in
 the output, and the rest of the batch still runs. That is what n8n users expect
 from an enrichment node placed inside a loop.
+
+A refused request keeps the API's own words. n8n replaces the message of every
+429 with "The service is receiving too many requests from you"; the node puts
+back the response's `message` instead (which limit refused, when it resets, and
+the next step), with the reset date and the offer's link as the error's
+description. An error item carries `error`, `httpCode`, `description` and, when
+the response has them, `resetsAt`, `retryAfter`, `cta` and `docs`, so a
+workflow or an AI Agent can tell a used-up month (reset on the 1st at 00:00
+UTC) from a one-minute burst.
 
 ## Development
 
@@ -96,11 +107,11 @@ the package is on npm.
      --exclude node_modules --exclude dist \
      packages/n8n-nodes-ismalicious/ ../n8n-nodes-ismalicious/
    cd ../n8n-nodes-ismalicious
-   git add -A && git commit -m "release: v0.1.1"
-   git tag v0.1.1 && git push origin main v0.1.1
+   git add -A && git commit -m "release: v0.1.2"
+   git tag v0.1.2 && git push origin main v0.1.2
    ```
 
-4. Check the published package: `npx @n8n/scan-community-package n8n-nodes-ismalicious@0.1.1`.
+4. Check the published package: `npx @n8n/scan-community-package n8n-nodes-ismalicious@0.1.2`.
    Once it passes, submit the package at <https://creators.n8n.io/nodes>.
 
 The package name must stay `n8n-nodes-ismalicious` and keep the

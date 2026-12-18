@@ -12,6 +12,7 @@ import type {
   JsonObject,
 } from "n8n-workflow";
 
+import { apiErrorBody, describeApiRefusal } from "../../src/api-refusal";
 import { buildCheckRequest } from "../../src/check-request";
 
 export class IsMalicious implements INodeType {
@@ -90,11 +91,29 @@ export class IsMalicious implements INodeType {
             : new NodeApiError(this.getNode(), error as JsonObject, {
                 itemIndex: i,
               });
+        // The API's own words, not n8n's: for a 429 n8n's message is "The
+        // service is receiving too many requests from you", which hides
+        // which limit refused, when it resets and the next step.
+        const refusal =
+          nodeError instanceof NodeApiError
+            ? describeApiRefusal(apiErrorBody(error))
+            : null;
+        if (refusal) {
+          nodeError.message = refusal.message;
+          nodeError.description = refusal.description;
+        }
         // Standard community-node pattern: with "Continue On Fail" enabled,
         // a failing item becomes an error item instead of aborting the batch.
         if (this.continueOnFail()) {
+          const json: IDataObject = { error: nodeError.message };
+          if (nodeError instanceof NodeApiError) {
+            if (nodeError.httpCode) json.httpCode = nodeError.httpCode;
+            if (nodeError.description) {
+              json.description = nodeError.description;
+            }
+          }
           returnData.push({
-            json: { error: nodeError.message },
+            json: { ...json, ...refusal?.details },
             pairedItem: { item: i },
           });
           continue;
