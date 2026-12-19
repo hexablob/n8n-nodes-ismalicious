@@ -20,6 +20,13 @@ Typical uses:
 - Enrich an alert with reputation data on its way to a ticket or a chat channel.
 - Give an AI Agent a reputation lookup: the node can be attached as a tool.
 
+## Ready-to-import workflows
+
+The [five workflow templates](https://github.com/hexablob/n8n-nodes-ismalicious/tree/main/workflows)
+cover Splunk alerts, reported Gmail links, Jira Cloud issues, Google Sheets
+domain lists and Slack thread replies. They use built-in n8n nodes and work
+independently of the community node installation below.
+
 ## Install
 
 **Self-hosted n8n, from the editor:** Settings → Community nodes → Install →

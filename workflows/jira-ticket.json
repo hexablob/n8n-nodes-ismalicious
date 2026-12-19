@@ -1,0 +1,252 @@
+{
+  "name": "Add an isMalicious reputation comment to marked Jira Cloud issues",
+  "nodes": [
+    {
+      "id": "1912e62b-9483-4b55-a90a-9ca2d06b425e",
+      "name": "Start here",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "### How it works\nAn authenticated Jira Automation request checks a single indicator marked in an issue summary. The workflow adds a dated comment to that issue with the recommended next step. It does not change issue status. A failed lookup produces an unverified comment.\n\n### Setup\n1. In a private test project, configure an Issue created rule with Send web request. POST the “Issue data (Jira format)” payload including issue.key and issue.fields.summary to the webhook. Send a distinct secret header matching the webhook Header Auth credential.\n2. In the HTTP Request node, create a Header Auth credential. Set **Name** to `X-API-KEY` and **Value** to the encoded header value from your [isMalicious account](https://ismalicious.com/app/account).\n3. Connect a Jira Cloud credential with permission to browse and comment only in the intended projects.\n4. Test with a summary containing [ioc:example.com]. Inspect the comment and verify that an unmarked issue adds none.\n\n### Customization\nExactly one [ioc:domain] or [ioc:IPv4] tag is allowed. Only use indicators approved for external checks. Comments inherit issue visibility. Restrict the rule to creation so comments cannot retrigger it. Replaying a request can duplicate a comment.",
+        "width": 420,
+        "height": 850,
+        "color": 1
+      },
+      "position": [
+        -480,
+        -220
+      ]
+    },
+    {
+      "id": "ef497dc6-e598-4810-91e3-3dc0c17604b9",
+      "name": "Accept marked issues",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## Accept marked issues\nReject malformed keys, ambiguous tags and private addresses.",
+        "width": 520,
+        "height": 380,
+        "color": 7
+      },
+      "position": [
+        -24,
+        -170
+      ]
+    },
+    {
+      "id": "2bd56beb-b6bf-4de7-b59f-e42fa2248c92",
+      "name": "Receive Jira issue created",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ismalicious-jira-issue",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "webhookId": "2351db9a-4a7e-45eb-b219-fef4dcd2c857",
+      "position": [
+        28,
+        0
+      ]
+    },
+    {
+      "id": "acb4496d-05e0-4fe1-b72b-09bf76c96d6e",
+      "name": "Validate issue key and IOC marker",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function publicIPv4(value) {\n  if (typeof value !== 'string') return '';\n  const address = value.trim();\n  const parts = address.split('.');\n  if (parts.length !== 4 || parts.some(p => !/^(?:0|[1-9]\\d{0,2})$/.test(p) || Number(p) > 255)) return '';\n  const [a, b, c] = parts.map(Number);\n  if ([0, 10, 127].includes(a) || a >= 224 ||\n    (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) ||\n    (a === 172 && b >= 16 && b <= 31) ||\n    (a === 192 && (b === 168 || (b === 0 && [0, 2].includes(c)) || (b === 88 && c === 99))) ||\n    (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||\n    (a === 203 && b === 0 && c === 113)) return '';\n  return address;\n}\nfunction domainOnly(input) {\n  if (typeof input !== 'string') return '';\n  const name = input.trim().toLowerCase().replace(/\\.$/, '');\n  const labels = name.split('.');\n  if (name.length > 253 || labels.length < 2 || labels.some(s => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(s))) return '';\n  if (!/^[a-z]{2,63}$/.test(labels.at(-1)) ||\n    /(?:^|\\.)(?:localhost|local|lan|corp|internal|intranet|home|localdomain|private|test|invalid|example|onion|arpa|alt)$/.test(name)) return '';\n  return name;\n}\nconst issue = $input.first().json.body?.issue;\nconst key = issue?.key;\nconst summary = issue?.fields?.summary;\nif (typeof key !== 'string' || !/^[A-Z][A-Z0-9_]{0,40}-[1-9]\\d{0,14}$/.test(key) || typeof summary !== 'string') return [];\nconst tags = [...summary.matchAll(/\\[ioc:([^\\]]*)\\]/gi)];\nif (tags.length !== 1 || (summary.match(/\\[ioc:/gi) || []).length !== 1) return [];\nconst value = tags[0][1].trim();\nconst indicator = publicIPv4(value) || domainOnly(value);\nreturn indicator ? [{ json: { indicator, key }, pairedItem: 0 }] : [];"
+      },
+      "position": [
+        288,
+        0
+      ]
+    },
+    {
+      "id": "e2814441-8694-4916-b66f-1f075258fa98",
+      "name": "Build the triage comment",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## Build the triage comment\nThe service recommendation informs a human decision.",
+        "width": 520,
+        "height": 380,
+        "color": 7
+      },
+      "position": [
+        544,
+        -170
+      ]
+    },
+    {
+      "id": "eae578cd-8d3d-4c05-88bd-8fde55828919",
+      "name": "Check reputation in isMalicious",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.ismalicious.com/check",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "={{ $json.indicator }}"
+            },
+            {
+              "name": "enrichment",
+              "value": "standard"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "User-Agent",
+              "value": "n8n/ismalicious-workflows-1.0"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 12000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 300
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "position": [
+        596,
+        0
+      ]
+    },
+    {
+      "id": "e652f0af-e6f6-4e1a-ace3-30197cd58b5f",
+      "name": "Suggest an analyst next step",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Use n8n item links. Do not equate infrastructure entries with threat hits.\nconst items = $input.all();\nconst rows = items.map(({ json: response }, index) => {\n  const request = $('Validate issue key and IOC marker').itemMatching(index).json;\n  if (!request.indicator) return request;\n  const { statusCode: status, body } = response;\n  const evidence = body?.evidence;\n  const supported = ['block', 'escalate', 'review', 'monitor', 'allow'];\n  const action = status === 200 && supported.includes(evidence?.recommendedAction)\n    && !body.error ? evidence.recommendedAction : 'unverified';\n  const verified = action !== 'unverified';\n  const hits = verified && Number.isInteger(body.blocklistHits) && body.blocklistHits >= 0 ? body.blocklistHits : null;\n  const level = verified && typeof evidence.verdict === 'string' && /^[a-z_-]{1,30}$/i.test(evidence.verdict ?? '') ? evidence.verdict : 'unknown';\n  const observed = verified && typeof evidence.observedAt === 'string' && Number.isFinite(Date.parse(evidence.observedAt)) ? new Date(evidence.observedAt).toISOString() : null;\n  const reason = verified ? '' : status === 429 ? 'Rate or quota limit' :\n    [401, 403].includes(status) ? 'Check credentials or access' :\n    status === 200 ? 'Missing recommendation' : 'Lookup unavailable';\n  const display = request.indicator.replace(/\\./g, '[.]');\n  const summary = display + ' — ' + action + (verified ?\n    ' | level: ' + level + ' | threat hits: ' + (hits ?? 'unknown') + (observed ? ' | evidence: ' + observed : '') :\n    ' | ' + reason);\n  return { ...request, action, level, hits, observed, reason, summary };\n});\nconst checkedAt = new Date().toISOString();\nconst advice = {\n  block: 'Prioritize analyst review before taking any blocking action.',\n  escalate: 'Route this issue to the incident lead.',\n  review: 'Compare the finding with the original event.',\n  monitor: 'Check for repeat activity.',\n  allow: 'Review the surrounding activity before closing.',\n  unverified: 'Retry the lookup manually after addressing the error.'\n};\nreturn rows.map(r => ({json: {key:r.key, comment: ['isMalicious | ' + checkedAt, r.summary, advice[r.action]].join('\\n')}}));"
+      },
+      "position": [
+        856,
+        0
+      ]
+    },
+    {
+      "id": "30cba016-de21-4128-9547-5d9f05a8c945",
+      "name": "Attach to Jira Cloud",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## Attach to Jira Cloud\nOnly use projects where readers may see findings.",
+        "width": 260,
+        "height": 380,
+        "color": 7
+      },
+      "position": [
+        1112,
+        -170
+      ]
+    },
+    {
+      "id": "c1b191d9-80a2-4aa3-a269-ad803d0794df",
+      "name": "Add a Jira issue comment",
+      "type": "n8n-nodes-base.jira",
+      "typeVersion": 1,
+      "parameters": {
+        "jiraVersion": "cloud",
+        "resource": "issueComment",
+        "operation": "add",
+        "issueKey": "={{ $json.key }}",
+        "jsonParameters": false,
+        "comment": "={{ $json.comment }}",
+        "options": {}
+      },
+      "position": [
+        1164,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Receive Jira issue created": {
+      "main": [
+        [
+          {
+            "node": "Validate issue key and IOC marker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate issue key and IOC marker": {
+      "main": [
+        [
+          {
+            "node": "Check reputation in isMalicious",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check reputation in isMalicious": {
+      "main": [
+        [
+          {
+            "node": "Suggest an analyst next step",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Suggest an analyst next step": {
+      "main": [
+        [
+          {
+            "node": "Add a Jira issue comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  }
+}

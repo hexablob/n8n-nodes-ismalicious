@@ -1,0 +1,259 @@
+{
+  "name": "Review reported Gmail links and draft a domain triage note with isMalicious",
+  "nodes": [
+    {
+      "id": "904322b3-dce5-4995-a6be-a0f72d831a21",
+      "name": "Start here",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "### How it works\nNew mail matching the query is parsed inside n8n. Only up to five distinct hostnames from explicit HTTP or HTTPS links per message go to isMalicious. Each message with eligible hosts gets a plain text draft without recipients. No email is sent. The draft includes the message ID for internal reference.\n\n### Setup\n1. Create a dedicated Gmail label named reported-links. Route only approved reports there on arrival. Use a test mailbox first.\n2. Connect Gmail OAuth with read and draft permissions to the trigger and draft nodes. Keep Simplify off and attachment downloads off.\n3. In the HTTP Request node, create a Header Auth credential. Set **Name** to `X-API-KEY` and **Value** to the encoded header value from your [isMalicious account](https://ismalicious.com/app/account).\n4. Deliver a new labeled message with two links to the same approved domain. Check that one draft contains one finding without either path.\n\n### Customization\nOnly the first 100,000 characters of text and HTML combined are inspected. Review internal domain exclusions before use. Messages without eligible links are skipped. Reprocessing an email can create another draft. Domain reputation does not assess attachments or the complete URL.",
+        "width": 420,
+        "height": 850,
+        "color": 1
+      },
+      "position": [
+        -480,
+        -220
+      ]
+    },
+    {
+      "id": "025dfda5-c7b1-45c8-97bd-cf631af3ad9d",
+      "name": "Inspect reported mail",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## Inspect reported mail\nCollect distinct hosts from the message text and HTML. Never follow links.",
+        "width": 520,
+        "height": 380,
+        "color": 7
+      },
+      "position": [
+        -24,
+        -170
+      ]
+    },
+    {
+      "id": "054d6262-d7bd-44b3-9a3b-db6ea7bfc173",
+      "name": "Watch labeled Gmail reports",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.3,
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "label:reported-links -in:drafts -in:sent"
+        },
+        "options": {
+          "downloadAttachments": false
+        }
+      },
+      "position": [
+        28,
+        0
+      ]
+    },
+    {
+      "id": "17291805-08cc-49b7-b4da-ae911806de79",
+      "name": "Extract unique hosts per message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function domainOnly(input) {\n  if (typeof input !== 'string') return '';\n  const name = input.trim().toLowerCase().replace(/\\.$/, '');\n  const labels = name.split('.');\n  if (name.length > 253 || labels.length < 2 || labels.some(s => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(s))) return '';\n  if (!/^[a-z]{2,63}$/.test(labels.at(-1)) ||\n    /(?:^|\\.)(?:localhost|local|lan|corp|internal|intranet|home|localdomain|private|test|invalid|example|onion|arpa|alt)$/.test(name)) return '';\n  return name;\n}\nconst output = [];\nfor (const [index, {json: mail}] of $input.all().entries()) {\n  const text = [mail.text, mail.html].filter(t => typeof t === 'string').join('\\n');\n  const hosts = new Set();\n  for (const match of text.slice(0, 100000).matchAll(/https?:\\/\\/([^\\s\\/\"'<>?#]+)/gi)) {\n    if (text.length > 100000 && match.index + match[0].length === 100000) break;\n    const authority = match[1].replace(/[),;!]+$/, '');\n    const host = domainOnly(authority.replace(/:\\d{1,5}$/, ''));\n    if (host) hosts.add(host);\n    if (hosts.size > 5) break;\n  }\n  const messageId = typeof mail.id === 'string' && /^[a-z0-9_-]{1,100}$/i.test(mail.id) ? mail.id : 'unavailable';\n  const partial = hosts.size > 5 || text.length > 100000;\n  for (const indicator of [...hosts].slice(0, 5)) output.push({json: {indicator, messageId, index, partial}, pairedItem:index});\n}\nreturn output;"
+      },
+      "position": [
+        288,
+        0
+      ]
+    },
+    {
+      "id": "d8fd91a9-0d36-4ad9-8f4e-46cca25cb9c5",
+      "name": "Group findings by message",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## Group findings by message\nFailures stay visible. Each message gets its own summary.",
+        "width": 520,
+        "height": 380,
+        "color": 7
+      },
+      "position": [
+        544,
+        -170
+      ]
+    },
+    {
+      "id": "dd07be9d-914b-4a9b-af8f-ebd3a497a9b1",
+      "name": "Check reputation in isMalicious",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.ismalicious.com/check",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "={{ $json.indicator }}"
+            },
+            {
+              "name": "enrichment",
+              "value": "standard"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "User-Agent",
+              "value": "n8n/ismalicious-workflows-1.0"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 12000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 300
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "position": [
+        596,
+        0
+      ]
+    },
+    {
+      "id": "a2bbffb1-33da-4627-b2bd-5d809c0c24e1",
+      "name": "Compose one private draft per email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Use n8n item links. Do not equate infrastructure entries with threat hits.\nconst items = $input.all();\nconst rows = items.map(({ json: response }, index) => {\n  const request = $('Extract unique hosts per message').itemMatching(index).json;\n  if (!request.indicator) return request;\n  const { statusCode: status, body } = response;\n  const evidence = body?.evidence;\n  const supported = ['block', 'escalate', 'review', 'monitor', 'allow'];\n  const action = status === 200 && supported.includes(evidence?.recommendedAction)\n    && !body.error ? evidence.recommendedAction : 'unverified';\n  const verified = action !== 'unverified';\n  const hits = verified && Number.isInteger(body.blocklistHits) && body.blocklistHits >= 0 ? body.blocklistHits : null;\n  const level = verified && typeof evidence.verdict === 'string' && /^[a-z_-]{1,30}$/i.test(evidence.verdict ?? '') ? evidence.verdict : 'unknown';\n  const observed = verified && typeof evidence.observedAt === 'string' && Number.isFinite(Date.parse(evidence.observedAt)) ? new Date(evidence.observedAt).toISOString() : null;\n  const reason = verified ? '' : status === 429 ? 'Rate or quota limit' :\n    [401, 403].includes(status) ? 'Check credentials or access' :\n    status === 200 ? 'Missing recommendation' : 'Lookup unavailable';\n  const display = request.indicator.replace(/\\./g, '[.]');\n  const summary = display + ' — ' + action + (verified ?\n    ' | level: ' + level + ' | threat hits: ' + (hits ?? 'unknown') + (observed ? ' | evidence: ' + observed : '') :\n    ' | ' + reason);\n  return { ...request, action, level, hits, observed, reason, summary };\n});\nconst checkedAt = new Date().toISOString();\nconst groups = new Map();\nfor (const row of rows) {\n  if (!groups.has(row.index)) groups.set(row.index, []);\n  groups.get(row.index).push(row);\n}\nreturn [...groups.values()].map(group => {\n  const {messageId, partial} = group[0];\n  const subject = 'Domain review | Gmail ' + messageId;\n  const note = ['isMalicious | ' + checkedAt, ...group.map(r => r.summary),\n    partial ? 'Partial review: limit reached.' : 'Only eligible hostnames were checked.',\n    'Links were not opened. Attachments and URL paths were not assessed.'].join('\\n');\n  return {json:{subject, note}};\n});"
+      },
+      "position": [
+        856,
+        0
+      ]
+    },
+    {
+      "id": "ed195d62-3141-4b88-b6ec-7db94055a25e",
+      "name": "Save for review",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## Save for review\nCreate an unsent draft with no recipient.",
+        "width": 260,
+        "height": 380,
+        "color": 7
+      },
+      "position": [
+        1112,
+        -170
+      ]
+    },
+    {
+      "id": "b13203b0-8748-418d-8429-d937f675f8b6",
+      "name": "Save an unsent Gmail draft",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "parameters": {
+        "resource": "draft",
+        "operation": "create",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.note }}",
+        "options": {}
+      },
+      "position": [
+        1164,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Watch labeled Gmail reports": {
+      "main": [
+        [
+          {
+            "node": "Extract unique hosts per message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract unique hosts per message": {
+      "main": [
+        [
+          {
+            "node": "Check reputation in isMalicious",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check reputation in isMalicious": {
+      "main": [
+        [
+          {
+            "node": "Compose one private draft per email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose one private draft per email": {
+      "main": [
+        [
+          {
+            "node": "Save an unsent Gmail draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  }
+}

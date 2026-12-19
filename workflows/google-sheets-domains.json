@@ -1,0 +1,332 @@
+{
+  "name": "Check a Google Sheets domain column and export a row-aligned CSV with isMalicious",
+  "nodes": [
+    {
+      "id": "b5517799-d90a-448e-ac01-1b0e4f125485",
+      "name": "Start here",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "### How it works\nRun manually to read a Google Sheets tab with a Domain header. Every distinct eligible domain is checked once per execution, up to 25. The final node creates a CSV with results in input order. Duplicate domains share a result. The original workbook is never edited.\n\n### Setup\n1. Create a test tab with the header Domain and a few approved domains, including a duplicate and an invalid value.\n2. Set the spreadsheet ID and numeric tab ID (gid) in the Google Sheets node with a credential that can read them. Share only the intended data with n8n.\n3. In the HTTP Request node, create a Header Auth credential. Set **Name** to `X-API-KEY` and **Value** to the encoded header value from your [isMalicious account](https://ismalicious.com/app/account).\n4. Execute and download the binary file from the final node. Verify that both duplicate rows have the same verdict and invalid entries are marked skipped.\n\n### Customization\nThe CSV includes the sheet row number when available. Entirely empty rows can be omitted by Sheets. Keep runs small. The cap applies to unique names. Extra domains are marked over limit. Rerunning consumes more API requests.",
+        "width": 420,
+        "height": 850,
+        "color": 1
+      },
+      "position": [
+        -480,
+        -220
+      ]
+    },
+    {
+      "id": "df37f945-0f68-4afd-85c7-468833b616cb",
+      "name": "Read a single worksheet",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## Read a single worksheet\nChoose the source document and tab. A missing Domain header stops the run.",
+        "width": 520,
+        "height": 380,
+        "color": 7
+      },
+      "position": [
+        -24,
+        -170
+      ]
+    },
+    {
+      "id": "61e2d9e5-e98b-4048-9421-daca3e6b5913",
+      "name": "Start a domain report",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        28,
+        0
+      ]
+    },
+    {
+      "id": "df49d538-6f5d-4a62-907e-d972cedeee9f",
+      "name": "Read domain column",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "parameters": {
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "id",
+          "value": ""
+        },
+        "options": {}
+      },
+      "position": [
+        288,
+        0
+      ]
+    },
+    {
+      "id": "57f361ba-60b4-4b90-bf43-823fe0fd4f40",
+      "name": "Deduplicate before checking",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## Deduplicate before checking\nOnly the first 25 distinct eligible domains consume requests.",
+        "width": 520,
+        "height": 380,
+        "color": 7
+      },
+      "position": [
+        544,
+        -170
+      ]
+    },
+    {
+      "id": "b12e7431-22e1-45ed-9fb2-8c466f971e98",
+      "name": "Map distinct domains to source rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function domainOnly(input) {\n  if (typeof input !== 'string') return '';\n  const name = input.trim().toLowerCase().replace(/\\.$/, '');\n  const labels = name.split('.');\n  if (name.length > 253 || labels.length < 2 || labels.some(s => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(s))) return '';\n  if (!/^[a-z]{2,63}$/.test(labels.at(-1)) ||\n    /(?:^|\\.)(?:localhost|local|lan|corp|internal|intranet|home|localdomain|private|test|invalid|example|onion|arpa|alt)$/.test(name)) return '';\n  return name;\n}\nconst source = $input.all();\nif (!source.length) return [];\nif (!source.some(item => Object.hasOwn(item.json, 'Domain'))) throw new Error('Missing Domain header or every Domain cell is empty.');\nconst byDomain = new Map();\nconst skipped = [];\nfor (const [index, item] of source.entries()) {\n  const name = domainOnly(item.json.Domain);\n  const number = Number(item.json.row_number);\n  const row = {position: index + 1, sheetRow: Number.isSafeInteger(number) && number > 0 ? number : null};\n  if (!name || (!byDomain.has(name) && byDomain.size >= 25)) {\n    skipped.push({...row, reason:name ? 'Over limit' : 'Missing or invalid domain'});\n    continue;\n  }\n  if (!byDomain.has(name)) byDomain.set(name, { indicator:name, entries:[] });\n  byDomain.get(name).entries.push(row);\n}\nconst groups = byDomain.size ? [...byDomain.values()] : [{ indicator:'', entries:[] }];\ngroups[0].skipped = skipped;\nreturn groups.map(json => ({ json, pairedItem:(json.entries[0]?.position ?? 1) - 1 }));"
+      },
+      "position": [
+        596,
+        0
+      ]
+    },
+    {
+      "id": "41543aed-2e24-4e08-a525-f94d612fb602",
+      "name": "Any eligible indicators?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ce617cee-fb81-44b5-ad46-b16ad1393db5",
+              "leftValue": "={{ $json.indicator }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        856,
+        0
+      ]
+    },
+    {
+      "id": "01d52e5c-6585-4707-882d-c73a3b9286c8",
+      "name": "Restore the original order",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## Restore the original order\nCarry skipped entries through to a CSV without writing to Google Sheets.",
+        "width": 780,
+        "height": 610,
+        "color": 7
+      },
+      "position": [
+        1112,
+        -170
+      ]
+    },
+    {
+      "id": "6d21bd67-e32d-492d-84f8-33dd20dd64e8",
+      "name": "Check reputation in isMalicious",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.ismalicious.com/check",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "={{ $json.indicator }}"
+            },
+            {
+              "name": "enrichment",
+              "value": "standard"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "User-Agent",
+              "value": "n8n/ismalicious-workflows-1.0"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 12000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 300
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "position": [
+        1164,
+        0
+      ]
+    },
+    {
+      "id": "179c2825-9081-4989-a714-3eb8e39346ba",
+      "name": "Restore rows and mark skipped entries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Use n8n item links. Do not equate infrastructure entries with threat hits.\nconst items = $input.all();\nconst rows = items.map(({ json: response }, index) => {\n  const request = $('Map distinct domains to source rows').itemMatching(index).json;\n  if (!request.indicator) return request;\n  const { statusCode: status, body } = response;\n  const evidence = body?.evidence;\n  const supported = ['block', 'escalate', 'review', 'monitor', 'allow'];\n  const action = status === 200 && supported.includes(evidence?.recommendedAction)\n    && !body.error ? evidence.recommendedAction : 'unverified';\n  const verified = action !== 'unverified';\n  const hits = verified && Number.isInteger(body.blocklistHits) && body.blocklistHits >= 0 ? body.blocklistHits : null;\n  const level = verified && typeof evidence.verdict === 'string' && /^[a-z_-]{1,30}$/i.test(evidence.verdict ?? '') ? evidence.verdict : 'unknown';\n  const observed = verified && typeof evidence.observedAt === 'string' && Number.isFinite(Date.parse(evidence.observedAt)) ? new Date(evidence.observedAt).toISOString() : null;\n  const reason = verified ? '' : status === 429 ? 'Rate or quota limit' :\n    [401, 403].includes(status) ? 'Check credentials or access' :\n    status === 200 ? 'Missing recommendation' : 'Lookup unavailable';\n  const display = request.indicator.replace(/\\./g, '[.]');\n  const summary = display + ' — ' + action + (verified ?\n    ' | level: ' + level + ' | threat hits: ' + (hits ?? 'unknown') + (observed ? ' | evidence: ' + observed : '') :\n    ' | ' + reason);\n  return { ...request, action, level, hits, observed, reason, summary };\n});\nconst checkedAt = new Date().toISOString();\nconst ordered = [];\nfor (const r of rows) {\n  for (const row of r.entries) ordered.push({\n    ...row, domain:r.indicator, action:r.action, level:r.level, hits:r.hits ?? '', observed:r.observed ?? '', note:r.reason, checkedAt\n  });\n  for (const row of r.skipped ?? []) ordered.push({\n    position:row.position, sheetRow:row.sheetRow, domain:'', action:'skipped', level:'', hits:'', observed:'', note:row.reason, checkedAt:''\n  });\n}\nreturn ordered.sort((a,b) => a.position - b.position).map(json => ({ json }));"
+      },
+      "position": [
+        1424,
+        170
+      ]
+    },
+    {
+      "id": "a8b59679-604a-4c32-b491-77a979def8b9",
+      "name": "Download the CSV report",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "parameters": {
+        "operation": "csv",
+        "binaryPropertyName": "data",
+        "options": {
+          "fileName": "domain-reputation.csv",
+          "headerRow": true
+        }
+      },
+      "position": [
+        1684,
+        170
+      ]
+    }
+  ],
+  "connections": {
+    "Start a domain report": {
+      "main": [
+        [
+          {
+            "node": "Read domain column",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read domain column": {
+      "main": [
+        [
+          {
+            "node": "Map distinct domains to source rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Map distinct domains to source rows": {
+      "main": [
+        [
+          {
+            "node": "Any eligible indicators?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any eligible indicators?": {
+      "main": [
+        [
+          {
+            "node": "Check reputation in isMalicious",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Restore rows and mark skipped entries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check reputation in isMalicious": {
+      "main": [
+        [
+          {
+            "node": "Restore rows and mark skipped entries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore rows and mark skipped entries": {
+      "main": [
+        [
+          {
+            "node": "Download the CSV report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  }
+}
