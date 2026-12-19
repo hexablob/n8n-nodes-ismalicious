@@ -1,0 +1,289 @@
+{
+  "name": "Triage Splunk alert IPs and return a ticket note with isMalicious",
+  "nodes": [
+    {
+      "id": "584db460-e591-43da-8359-fe131f859b9c",
+      "name": "Start here",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "### How it works\nA trusted alert relay posts the first Splunk result to this webhook. The workflow checks up to two distinct public IPv4 addresses and returns a dated analyst note as JSON. It never changes a firewall. Missing recommendations and failed checks remain unverified.\n\n### Setup\n1. Create a separate Header Auth credential for the webhook. Configure your relay to send that header. The standard Splunk webhook only accepts a URL.\n2. In the HTTP Request node, create a Header Auth credential. Set **Name** to `X-API-KEY` and **Value** to the encoded header value from your [isMalicious account](https://ismalicious.com/app/account).\n3. POST a test payload with result.src_ip and result.dest_ip. Use approved public IPs. Two identical values should produce one finding. Private addresses alone should return a skipped note.\n4. Publish and configure the relay with the production webhook URL. Allow enough time for two requests. Have the relay read ticketNote from the response.\n\n### Customization\nMap your field aliases in Select public alert IPs. Replays repeat lookups. Limit access and deduplicate alert IDs at the relay.",
+        "width": 420,
+        "height": 850,
+        "color": 1
+      },
+      "position": [
+        -480,
+        -220
+      ]
+    },
+    {
+      "id": "be326cb9-d10c-4bf1-9121-54e86712fc99",
+      "name": "Receive one alert",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## Receive one alert\nOnly the first result is inspected. Source and destination are deduplicated.",
+        "width": 520,
+        "height": 380,
+        "color": 7
+      },
+      "position": [
+        -24,
+        -170
+      ]
+    },
+    {
+      "id": "0efa858b-694b-4604-b0ab-d18e0373571d",
+      "name": "Receive Splunk result",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ismalicious-splunk-alert",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "responseData": "firstEntryJson",
+        "options": {}
+      },
+      "webhookId": "224c6770-5268-4ed0-96d4-3b6780afcc5b",
+      "position": [
+        28,
+        0
+      ]
+    },
+    {
+      "id": "89e6b041-9fbc-44df-af03-7ee705cc6dd1",
+      "name": "Select public alert IPs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function publicIPv4(value) {\n  if (typeof value !== 'string') return '';\n  const address = value.trim();\n  const parts = address.split('.');\n  if (parts.length !== 4 || parts.some(p => !/^(?:0|[1-9]\\d{0,2})$/.test(p) || Number(p) > 255)) return '';\n  const [a, b, c] = parts.map(Number);\n  if ([0, 10, 127].includes(a) || a >= 224 ||\n    (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) ||\n    (a === 172 && b >= 16 && b <= 31) ||\n    (a === 192 && (b === 168 || (b === 0 && [0, 2].includes(c)) || (b === 88 && c === 99))) ||\n    (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||\n    (a === 203 && b === 0 && c === 113)) return '';\n  return address;\n}\nconst result = $input.first().json.body?.result;\nconst byAddress = new Map();\nfor (const field of ['src_ip', 'dest_ip']) {\n  const indicator = publicIPv4(result?.[field]);\n  if (!indicator) continue;\n  if (!byAddress.has(indicator)) byAddress.set(indicator, { indicator, fields: [] });\n  byAddress.get(indicator).fields.push(field);\n}\nreturn (byAddress.size ? [...byAddress.values()] : [{ indicator: '' }]).map(json => ({ json, pairedItem: 0 }));"
+      },
+      "position": [
+        288,
+        0
+      ]
+    },
+    {
+      "id": "f6a045f4-d505-4676-8410-564591a77a69",
+      "name": "Check the addresses",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## Check the addresses\nOnly eligible IPv4 addresses go to isMalicious.",
+        "width": 520,
+        "height": 380,
+        "color": 7
+      },
+      "position": [
+        544,
+        -170
+      ]
+    },
+    {
+      "id": "432d4b89-0908-4989-b4ab-110a001a4e0f",
+      "name": "Any eligible indicators?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9432269a-82b5-41d4-bcfb-bd8142da9b72",
+              "leftValue": "={{ $json.indicator }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        596,
+        0
+      ]
+    },
+    {
+      "id": "7dcb0ffb-e9a7-4960-9d07-7e062e3e05de",
+      "name": "Check reputation in isMalicious",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.ismalicious.com/check",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "={{ $json.indicator }}"
+            },
+            {
+              "name": "enrichment",
+              "value": "standard"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "User-Agent",
+              "value": "n8n/ismalicious-workflows-1.0"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 12000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 300
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "position": [
+        856,
+        0
+      ]
+    },
+    {
+      "id": "ff8e8c2a-8dce-4375-9d56-d4eb6edb521f",
+      "name": "Return the ticket note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## Return the ticket note\nThe relay receives findings or an explicit skipped result.",
+        "width": 260,
+        "height": 610,
+        "color": 7
+      },
+      "position": [
+        1112,
+        -170
+      ]
+    },
+    {
+      "id": "5ed10216-1e37-46cb-a148-ff6ba7c20783",
+      "name": "Prepare a dated ticket note",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Use n8n item links. Do not equate infrastructure entries with threat hits.\nconst items = $input.all();\nconst rows = items.map(({ json: response }, index) => {\n  const request = $('Select public alert IPs').itemMatching(index).json;\n  if (!request.indicator) return request;\n  const { statusCode: status, body } = response;\n  const evidence = body?.evidence;\n  const supported = ['block', 'escalate', 'review', 'monitor', 'allow'];\n  const action = status === 200 && supported.includes(evidence?.recommendedAction)\n    && !body.error ? evidence.recommendedAction : 'unverified';\n  const verified = action !== 'unverified';\n  const hits = verified && Number.isInteger(body.blocklistHits) && body.blocklistHits >= 0 ? body.blocklistHits : null;\n  const level = verified && typeof evidence.verdict === 'string' && /^[a-z_-]{1,30}$/i.test(evidence.verdict ?? '') ? evidence.verdict : 'unknown';\n  const observed = verified && typeof evidence.observedAt === 'string' && Number.isFinite(Date.parse(evidence.observedAt)) ? new Date(evidence.observedAt).toISOString() : null;\n  const reason = verified ? '' : status === 429 ? 'Rate or quota limit' :\n    [401, 403].includes(status) ? 'Check credentials or access' :\n    status === 200 ? 'Missing recommendation' : 'Lookup unavailable';\n  const display = request.indicator.replace(/\\./g, '[.]');\n  const summary = display + ' — ' + action + (verified ?\n    ' | level: ' + level + ' | threat hits: ' + (hits ?? 'unknown') + (observed ? ' | evidence: ' + observed : '') :\n    ' | ' + reason);\n  return { ...request, action, level, hits, observed, reason, summary };\n});\nconst checkedAt = new Date().toISOString();\nconst order = ['block', 'escalate', 'review', 'unverified', 'monitor', 'allow'];\nrows.sort((a, b) => order.indexOf(a.action) - order.indexOf(b.action));\nconst ticketNote = ['isMalicious | ' + checkedAt, ...rows.map(r => r.fields.join(' + ') + ': ' + r.summary),\n  'Analyst review required. No enforcement was performed.'].join('\\n');\nreturn [{ json: { checkedAt, ticketNote, findings: rows.map(({summary, ...r}) => r) } }];"
+      },
+      "position": [
+        1164,
+        0
+      ]
+    },
+    {
+      "id": "5766ffad-a41d-48c2-b8dd-d75953d4537b",
+      "name": "Explain why the alert was skipped",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: { findings: [], ticketNote: 'Skipped: no eligible public IPv4 in result.src_ip or result.dest_ip.' } }];"
+      },
+      "position": [
+        1164,
+        260
+      ]
+    }
+  ],
+  "connections": {
+    "Receive Splunk result": {
+      "main": [
+        [
+          {
+            "node": "Select public alert IPs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select public alert IPs": {
+      "main": [
+        [
+          {
+            "node": "Any eligible indicators?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any eligible indicators?": {
+      "main": [
+        [
+          {
+            "node": "Check reputation in isMalicious",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Explain why the alert was skipped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check reputation in isMalicious": {
+      "main": [
+        [
+          {
+            "node": "Prepare a dated ticket note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  }
+}

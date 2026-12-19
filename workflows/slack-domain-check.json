@@ -1,0 +1,271 @@
+{
+  "name": "Check a link host on request and reply in a Slack thread with isMalicious",
+  "nodes": [
+    {
+      "id": "cc0de10b-eb10-462e-b18e-8ef396658e0b",
+      "name": "Start here",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "### How it works\nIn one selected channel, type check followed by a hostname or an HTTP or HTTPS link. The bot checks only the hostname and replies in the original thread with a defanged name and a recommendation. It ignores other messages, bot events and edits. The workflow never opens the link.\n\n### Setup\n1. Configure a Slack app with a signing secret, channel history access and permission to post. Invite it to a test channel. Connect the trigger and reply credentials, select that channel and register the trigger webhook in Slack Event Subscriptions for new messages there.\n2. In the HTTP Request node, create a Header Auth credential. Set **Name** to `X-API-KEY` and **Value** to the encoded header value from your [isMalicious account](https://ismalicious.com/app/account).\n3. Try check example.com with a domain approved for external checks. Verify that the reply stays in the thread and the bot ignores its own reply. Use the production webhook after publishing.\n\n### Customization\nRestrict usage to an approved channel. Internal names can resemble public domains. Failed lookups produce an unverified response. A Slack redelivery may repeat a reply. This checks domain reputation only.",
+        "width": 420,
+        "height": 850,
+        "color": 1
+      },
+      "position": [
+        -480,
+        -220
+      ]
+    },
+    {
+      "id": "e14fe1af-bf13-4670-afa4-7c8c16dfaf64",
+      "name": "Listen for a request",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## Listen for a request\nUse a dedicated channel. Ignore bot messages and edits.",
+        "width": 520,
+        "height": 380,
+        "color": 7
+      },
+      "position": [
+        -24,
+        -170
+      ]
+    },
+    {
+      "id": "1ad2def3-63b9-46af-8a72-48fa5d7b6150",
+      "name": "Watch one Slack channel",
+      "type": "n8n-nodes-base.slackTrigger",
+      "typeVersion": 1,
+      "parameters": {
+        "trigger": [
+          "message"
+        ],
+        "watchWorkspace": false,
+        "channelId": {
+          "__rl": true,
+          "mode": "list",
+          "value": ""
+        },
+        "options": {}
+      },
+      "webhookId": "14092e8b-3688-4aad-94af-c39bcc6848ca",
+      "position": [
+        28,
+        0
+      ]
+    },
+    {
+      "id": "b62cf8a4-4822-401c-9a5d-1d8d3ba6acef",
+      "name": "Parse an explicit check command",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function domainOnly(input) {\n  if (typeof input !== 'string') return '';\n  const name = input.trim().toLowerCase().replace(/\\.$/, '');\n  const labels = name.split('.');\n  if (name.length > 253 || labels.length < 2 || labels.some(s => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(s))) return '';\n  if (!/^[a-z]{2,63}$/.test(labels.at(-1)) ||\n    /(?:^|\\.)(?:localhost|local|lan|corp|internal|intranet|home|localdomain|private|test|invalid|example|onion|arpa|alt)$/.test(name)) return '';\n  return name;\n}\nconst event = $input.first().json;\nif (event.type !== 'message' || event.bot_id || event.bot_profile || event.subtype || !event.user || typeof event.text !== 'string') return [];\nconst match = event.text.trim().match(/^check\\s+(?:<([^>|\\s]+)(?:\\|[^>]*)?>|([^\\s<>]+))$/i);\nif (!match) return [];\nconst selected = match[1] || match[2];\nconst url = selected.match(/^https?:\\/\\/([^/?#]+)(?:[/?#].*)?$/i);\nconst indicator = domainOnly(url ? url[1].replace(/:\\d{1,5}$/, '') : selected);\nconst thread = event.thread_ts || event.ts;\nif (!indicator || !/^[CG][A-Z0-9]+$/.test(event.channel) || !/^\\d+\\.\\d+$/.test(thread)) return [];\nreturn [{ json:{ indicator, channel:event.channel, thread }, pairedItem:0 }];"
+      },
+      "position": [
+        288,
+        0
+      ]
+    },
+    {
+      "id": "33ba859f-c21d-435c-a1db-3060d00984c2",
+      "name": "Inspect only the host",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## Inspect only the host\nDiscard paths, credentials, query strings and fragments before lookup.",
+        "width": 520,
+        "height": 380,
+        "color": 7
+      },
+      "position": [
+        544,
+        -170
+      ]
+    },
+    {
+      "id": "130f6aed-8a34-466c-be9e-15a7d77fe35d",
+      "name": "Check reputation in isMalicious",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.ismalicious.com/check",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "={{ $json.indicator }}"
+            },
+            {
+              "name": "enrichment",
+              "value": "standard"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "User-Agent",
+              "value": "n8n/ismalicious-workflows-1.0"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 12000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 300
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "position": [
+        596,
+        0
+      ]
+    },
+    {
+      "id": "1db83382-8eb7-478f-8347-acd4635f053d",
+      "name": "Prepare a defanged thread reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Use n8n item links. Do not equate infrastructure entries with threat hits.\nconst items = $input.all();\nconst rows = items.map(({ json: response }, index) => {\n  const request = $('Parse an explicit check command').itemMatching(index).json;\n  if (!request.indicator) return request;\n  const { statusCode: status, body } = response;\n  const evidence = body?.evidence;\n  const supported = ['block', 'escalate', 'review', 'monitor', 'allow'];\n  const action = status === 200 && supported.includes(evidence?.recommendedAction)\n    && !body.error ? evidence.recommendedAction : 'unverified';\n  const verified = action !== 'unverified';\n  const hits = verified && Number.isInteger(body.blocklistHits) && body.blocklistHits >= 0 ? body.blocklistHits : null;\n  const level = verified && typeof evidence.verdict === 'string' && /^[a-z_-]{1,30}$/i.test(evidence.verdict ?? '') ? evidence.verdict : 'unknown';\n  const observed = verified && typeof evidence.observedAt === 'string' && Number.isFinite(Date.parse(evidence.observedAt)) ? new Date(evidence.observedAt).toISOString() : null;\n  const reason = verified ? '' : status === 429 ? 'Rate or quota limit' :\n    [401, 403].includes(status) ? 'Check credentials or access' :\n    status === 200 ? 'Missing recommendation' : 'Lookup unavailable';\n  const display = request.indicator.replace(/\\./g, '[.]');\n  const summary = display + ' — ' + action + (verified ?\n    ' | level: ' + level + ' | threat hits: ' + (hits ?? 'unknown') + (observed ? ' | evidence: ' + observed : '') :\n    ' | ' + reason);\n  return { ...request, action, level, hits, observed, reason, summary };\n});\nconst checkedAt = new Date().toISOString();\nreturn rows.map(r => ({json: {\n  channel:r.channel, thread:r.thread,\n  text:'isMalicious | ' + checkedAt + '\\n' + r.summary + '\\nDomain only. Verify the context before acting.'\n}}));"
+      },
+      "position": [
+        856,
+        0
+      ]
+    },
+    {
+      "id": "5826cc05-c0e5-4c53-836d-e36f3a585dd6",
+      "name": "Reply in context",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## Reply in context\nDo not broadcast replies or unfurl links.",
+        "width": 260,
+        "height": 380,
+        "color": 7
+      },
+      "position": [
+        1112,
+        -170
+      ]
+    },
+    {
+      "id": "9f13dccd-073f-4a8a-a268-6c798d0ee274",
+      "name": "Reply in the original Slack thread",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.channel }}"
+        },
+        "messageType": "text",
+        "text": "={{ $json.text }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false,
+          "unfurl_links": false,
+          "unfurl_media": false,
+          "thread_ts": {
+            "replyValues": {
+              "thread_ts": "={{ $json.thread }}",
+              "reply_broadcast": false
+            }
+          }
+        }
+      },
+      "position": [
+        1164,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Watch one Slack channel": {
+      "main": [
+        [
+          {
+            "node": "Parse an explicit check command",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse an explicit check command": {
+      "main": [
+        [
+          {
+            "node": "Check reputation in isMalicious",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check reputation in isMalicious": {
+      "main": [
+        [
+          {
+            "node": "Prepare a defanged thread reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare a defanged thread reply": {
+      "main": [
+        [
+          {
+            "node": "Reply in the original Slack thread",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  }
+}
