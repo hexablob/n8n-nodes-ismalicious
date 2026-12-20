@@ -51,6 +51,17 @@ function context(options: {
 }
 
 describe("IsMalicious node", () => {
+  it("offers Check as the default action in the n8n node picker", () => {
+    const operation = new IsMalicious().description.properties.find(
+      (property) => property.name === "operation",
+    );
+    expect(operation).toMatchObject({
+      type: "options",
+      default: "check",
+      options: [{ value: "check", action: "Check an indicator" }],
+    });
+  });
+
   it("sends GET /check through the credential, one paired item per input", async () => {
     const { ctx, httpRequestWithAuthentication } = context({
       indicators: ["8.8.8.8", " evil.example "],

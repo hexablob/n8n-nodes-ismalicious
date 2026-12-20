@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.4
+
+The n8n action picker now shows **Check an indicator**. Check is the default
+operation, so existing workflows and saved credentials keep working without
+changes. The node sends `n8n-nodes-ismalicious/0.1.4` as its User-Agent.
+
 ## 0.1.3
 
 The credential field says what it takes.

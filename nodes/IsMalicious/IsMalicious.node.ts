@@ -33,6 +33,21 @@ export class IsMalicious implements INodeType {
     credentials: [{ name: "isMaliciousApi", required: true }],
     properties: [
       {
+        displayName: "Operation",
+        name: "operation",
+        type: "options",
+        noDataExpression: true,
+        options: [
+          {
+            name: "Check",
+            value: "check",
+            action: "Check an indicator",
+            description: "Look up an IP address, domain, or URL on isMalicious",
+          },
+        ],
+        default: "check",
+      },
+      {
         displayName: "Indicator",
         name: "indicator",
         type: "string",
