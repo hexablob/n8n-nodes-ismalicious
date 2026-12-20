@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-ismalicious",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "n8n node to look up IPs, domains, and URLs on isMalicious",
   "license": "MIT",
   "homepage": "https://ismalicious.com/integrations/n8n",
