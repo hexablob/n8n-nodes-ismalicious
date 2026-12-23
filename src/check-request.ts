@@ -2,10 +2,10 @@ export const DEFAULT_API_URL = "https://api.ismalicious.com";
 
 /**
  * Sent as `User-Agent` so the API attributes n8n traffic to this node
- * (`infra/client.rs` matches the `n8n-nodes-ismalicious/` prefix). Keep it in
+ * (it matches the `n8n-nodes-ismalicious/` prefix). Keep it in
  * step with `version` in package.json; a test enforces it.
  */
-export const USER_AGENT = "n8n-nodes-ismalicious/0.1.4";
+export const USER_AGENT = "n8n-nodes-ismalicious/0.1.5";
 
 export interface CheckRequest {
   url: string;
