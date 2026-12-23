@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.5
+
+No change of behaviour: one source comment is reworded. The node sends
+`n8n-nodes-ismalicious/0.1.5` as its User-Agent.
+
 ## 0.1.4
 
 The n8n action picker now shows **Check an indicator**. Check is the default
